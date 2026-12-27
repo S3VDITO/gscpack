@@ -15,6 +15,11 @@ bool run_gsc_tool(const std::string& exe, const std::string& workdir,
                   const std::string& args, std::string& out_msg,
                   unsigned timeout_ms);
 
+// Locate gsc-tool.exe: vendored layout next to the exe, then the copy
+// extracted from the embedded resource (%TEMP%\gscpack\gsc-tool.exe),
+// extracting it on first use. Returns empty string if nothing found.
+std::string find_gsc_tool();
+
 // gscpack dump <ff...> -o DIR [--jobs N] [--ref DIR] [--gsc-tool EXE]
 int cmd_dump(const std::vector<std::string>& ffs, const std::string& outdir,
              int jobs, const std::string& ref, const std::string& gsc_tool);

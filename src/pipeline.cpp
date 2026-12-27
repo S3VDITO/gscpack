@@ -75,6 +75,45 @@ bool run_gsc_tool(const std::string& exe, const std::string& workdir,
     return code == 0;
 }
 
+std::string find_gsc_tool() {
+    // 1) vendored layout next to gscpack.exe (dev checkout / manual install)
+    char exebuf[1024];
+    GetModuleFileNameA(nullptr, exebuf, sizeof(exebuf));
+    std::string base = exebuf;
+    size_t s = base.find_last_of("/\\");
+    base = s == std::string::npos ? "." : base.substr(0, s);
+    for (const char* cand :
+         {"tools/gsc-tool/gsc-tool.exe", "../tools/gsc-tool/gsc-tool.exe"}) {
+        std::string p = (fs::path(base) / cand).string();
+        DWORD a = GetFileAttributesA(p.c_str());
+        if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY))
+            return p;
+    }
+    // 2) previously extracted embedded copy
+    char tmp[MAX_PATH];
+    GetTempPathA(MAX_PATH, tmp);
+    std::string dir = std::string(tmp) + "gscpack";
+    std::string target = dir + "\\gsc-tool.exe";
+    DWORD a = GetFileAttributesA(target.c_str());
+    if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY))
+        return target;
+    // 3) extract the embedded RCDATA resource (release builds)
+    HRSRC h = FindResourceA(nullptr, MAKEINTRESOURCEA(102), RT_RCDATA);
+    if (!h) return "";
+    HGLOBAL hg = LoadResource(nullptr, h);
+    DWORD size = SizeofResource(nullptr, h);
+    const void* data = hg ? LockResource(hg) : nullptr;
+    if (!hg || !size || !data) return "";
+    CreateDirectoryA(dir.c_str(), nullptr);
+    FILE* f = fopen(target.c_str(), "wb");
+    if (!f) return "";
+    fwrite(data, 1, size, f);
+    fclose(f);
+    fprintf(stderr, "info: extracted embedded gsc-tool.exe -> %s\n",
+            target.c_str());
+    return target;
+}
+
 static uint32_t crc32_of(const bytes& d) {
     return uint32_t(mz_crc32(0, d.data(), d.size()));
 }
@@ -281,25 +320,12 @@ static void naming_pass(const std::string& tree, const std::string& ref,
 
 int cmd_dump(const std::vector<std::string>& ffs, const std::string& outdir,
              int jobs, const std::string& ref, const std::string& gsc_tool_in) {
-    std::string gt = gsc_tool_in;
-    if (gt.empty()) {
-        char q[1024];
-        // reuse the host's lookup via a tiny default: assume vendored layout
-        std::string base = [] {
-            char buf[1024];
-            GetModuleFileNameA(nullptr, buf, sizeof(buf));
-            std::string p(buf);
-            size_t s = p.find_last_of("/\\");
-            return s == std::string::npos ? "." : p.substr(0, s);
-        }();
-        for (const char* cand :
-             {"tools/gsc-tool/gsc-tool.exe", "../tools/gsc-tool/gsc-tool.exe"})
-            if (fs::exists(fs::path(base) / cand)) { gt = (fs::path(base) / cand).string(); break; }
-        if (gt.empty()) {
-            fprintf(stderr, "ERROR: gsc-tool.exe not found (pass --gsc-tool)\n");
-            return 1;
-        }
-        (void)q;
+    std::string gt = gsc_tool_in.empty() ? find_gsc_tool() : gsc_tool_in;
+    if (gt.empty() || !fs::exists(gt)) {
+        fprintf(stderr,
+                "ERROR: gsc-tool.exe not found (embedded resource missing or "
+                "pass --gsc-tool <path>)\n");
+        return 1;
     }
     fs::create_directories(outdir);
     std::string tree = outdir;
@@ -431,24 +457,12 @@ int cmd_dump(const std::vector<std::string>& ffs, const std::string& outdir,
 
 int cmd_build(const std::string& tree, const std::string& ff_filter, int jobs,
               int level, bool no_install, const std::string& gsc_tool_in) {
-    std::string gt = gsc_tool_in;
-    if (gt.empty()) {
-        // same lookup as dump: repo-relative vendored path, then temp extract
-        std::string base = fs::current_path().string();
-        for (const char* cand :
-             {"tools/gsc-tool/gsc-tool.exe", "out/tools/gsc-tool/gsc-tool.exe"})
-            if (fs::exists(fs::path(base) / cand)) {
-                gt = (fs::path(base) / cand).string();
-                break;
-            }
-        char tmp[MAX_PATH];
-        GetTempPathA(MAX_PATH, tmp);
-        if (gt.empty() && fs::exists(std::string(tmp) + "gscpack\\gsc-tool.exe"))
-            gt = std::string(tmp) + "gscpack\\gsc-tool.exe";
-        if (gt.empty()) {
-            fprintf(stderr, "ERROR: gsc-tool.exe not found (pass --gsc-tool)\n");
-            return 1;
-        }
+    std::string gt = gsc_tool_in.empty() ? find_gsc_tool() : gsc_tool_in;
+    if (gt.empty() || !fs::exists(gt)) {
+        fprintf(stderr,
+                "ERROR: gsc-tool.exe not found (embedded resource missing or "
+                "pass --gsc-tool <path>)\n");
+        return 1;
     }
 
     Manifest man;

@@ -277,44 +277,6 @@ static int cmd_patch(const std::string& src, const std::string& gscbinp,
     return 0;
 }
 
-// locate the vendored/embedded gsc-tool:
-//   1) tools/gsc-tool/gsc-tool.exe next to gscpack.exe (dev layout)
-//   2) %TEMP%\gscpack\gsc-tool.exe (extracted from the embedded resource)
-//   3) extract resource 102 (RCDATA) to %TEMP%\gscpack\ and return that path
-static std::string ensure_extracted_gsc_tool() {
-    char tmp[MAX_PATH];
-    GetTempPathA(MAX_PATH, tmp);
-    std::string dir = std::string(tmp) + "gscpack";
-    std::string target = dir + "\\gsc-tool.exe";
-    DWORD a = GetFileAttributesA(target.c_str());
-    if (a != INVALID_FILE_ATTRIBUTES) return target;
-    HRSRC h = FindResourceA(nullptr, MAKEINTRESOURCEA(102), RT_RCDATA);
-    if (!h) return "";
-    HGLOBAL hg = LoadResource(nullptr, h);
-    DWORD size = SizeofResource(nullptr, h);
-    const void* data = hg ? LockResource(hg) : nullptr;
-    if (!hg || !size || !data) return "";
-    CreateDirectoryA(dir.c_str(), nullptr);
-    FILE* f = fopen(target.c_str(), "wb");
-    if (!f) return "";
-    fwrite(data, 1, size, f);
-    fclose(f);
-    return target;
-}
-
-static std::string find_gsc_tool() {
-    std::string base = exe_dir();
-    for (const char* p : {"gsc-tool.exe", "tools/gsc-tool/gsc-tool.exe"}) {
-        std::string cand = base + "/" + p;
-        DWORD a = GetFileAttributesA(cand.c_str());
-        if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY))
-            return cand;
-    }
-    std::string ext = ensure_extracted_gsc_tool();
-    if (!ext.empty()) return ext;
-    return base + "/tools/gsc-tool/gsc-tool.exe";  // expected layout
-}
-
 // ============================ roundtrip ============================
 // Compile every dumped .gsc with gsc-tool in an isolated temp dir and
 // compare against the stock .gscbin:
