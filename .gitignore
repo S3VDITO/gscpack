@@ -1,0 +1,17 @@
+# build output
+out/
+*.obj
+
+# game-derived data (decompiled stock scripts, rebuilt fastfiles) - never ship
+dumps/
+mods/
+disassembled/
+compiled/
+*.zone
+*.ff
+*.ff.stock
+*.gscbin
+
+# local scratch
+*_named/
+tmp/
