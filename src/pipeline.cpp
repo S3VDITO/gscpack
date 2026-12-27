@@ -181,7 +181,36 @@ struct Manifest {
     }
 };
 
-// ---------------- naming (port of the import-coverage + Jaccard heuristics)
+// extract the meaningful error lines from gsc-tool output ([ERROR]:...),
+// falling back to the last non-empty lines; capped for sane printing
+static std::string error_excerpt(const std::string& msg, size_t max_lines = 6) {
+    std::vector<std::string> errs, all;
+    size_t p = 0;
+    while (p <= msg.size()) {
+        size_t e = msg.find('\n', p);
+        std::string line = msg.substr(
+            p, e == std::string::npos ? std::string::npos : e - p);
+        while (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!line.empty()) {
+            all.push_back(line);
+            if (line.find("ERROR") != std::string::npos ||
+                line.find("error") != std::string::npos)
+                errs.push_back(line);
+        }
+        if (e == std::string::npos) break;
+        p = e + 1;
+    }
+    std::vector<std::string>& src = errs.empty() ? all : errs;
+    size_t begin = src.size() > max_lines ? src.size() - max_lines : 0;
+    std::string out;
+    for (size_t i = begin; i < src.size(); i++) {
+        out += src[i];
+        if (i + 1 < src.size()) out += "\n";
+    }
+    return out;
+}
+
+// ---------------- naming (port of the import-coverage + Jaccard heuristics))
 
 static std::regex DEF_RX(R"(^\s{0,4}(?:autoexec\s+)?([A-Za-z_]\w*)\s*\()",
                          std::regex::optimize | std::regex::multiline);
@@ -424,8 +453,8 @@ int cmd_dump(const std::vector<std::string>& ffs, const std::string& outdir,
                 defail++;
                 std::lock_guard<std::mutex> lk(fmux);
                 size_t p = msg.find_last_of("\n");
-                std::string t = p == std::string::npos ? msg : msg.substr(p + 1);
-                defails.push_back(e.rel + "  [" + t + "]");
+                std::string exc = error_excerpt(msg);
+                defails.push_back(e.rel + "  [" + exc + "]");
             }
         }
     };
@@ -562,7 +591,9 @@ int cmd_build(const std::string& tree, const std::string& ff_filter, int jobs,
                                    std::to_string(i);
                 std::error_code ec;
                 fs::create_directories(wdir, ec);
-                std::string srcname = "mod.gsc";
+                // keep the real script name so compiler errors reference it
+                std::string srcname =
+                    fs::path(j.e->rel).filename().string() + ".gsc";
                 fs::path gsc = fs::path(tree) / (j.e->rel + ".gsc");
                 fs::copy_file(gsc, fs::path(wdir) / srcname,
                               fs::copy_options::overwrite_existing);
@@ -581,10 +612,9 @@ int cmd_build(const std::string& tree, const std::string& ff_filter, int jobs,
                     nok++;
                 } else {
                     nfail++;
-                    size_t p = msg.find_last_of("\n");
-                    std::string t = p == std::string::npos ? msg : msg.substr(p + 1);
+                    std::string exc = error_excerpt(msg);
                     std::lock_guard<std::mutex> lk(rmux);
-                    fails.push_back({j.e, t});
+                    fails.push_back({j.e, exc});
                 }
                 fs::remove_all(wdir, ec);
             }
@@ -593,6 +623,25 @@ int cmd_build(const std::string& tree, const std::string& ff_filter, int jobs,
             std::vector<std::thread> pool;
             for (int t = 0; t < jobs; t++) pool.emplace_back(cw);
             for (auto& t : pool) t.join();
+        }
+        // loud, immediate compile-error report (before injection continues)
+        if (!fails.empty()) {
+            printf("  ---- compile errors (%zu) ----"
+                   "----------------------------------------\n",
+                   fails.size());
+            for (auto& [e, m] : fails) {
+                printf("  %s.gsc\n", e->rel.c_str());
+                size_t p = 0;
+                while (p <= m.size()) {
+                    size_t q = m.find('\n', p);
+                    std::string line = m.substr(
+                        p, q == std::string::npos ? std::string::npos : q - p);
+                    if (!line.empty()) printf("      %s\n", line.c_str());
+                    if (q == std::string::npos) break;
+                    p = q + 1;
+                }
+            }
+            printf("  stock bytes kept for failed scripts; FF rebuilt anyway\n");
         }
 
         // phase 2: inject (serial, zone mutates)
