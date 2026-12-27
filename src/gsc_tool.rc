@@ -1,3 +1,6 @@
 // gsc_tool.rc - embed the vendored gsc-tool.exe (GPL-3.0, see tools/gsc-tool/)
 // into gscpack.exe as a RCDATA resource. Extracted to %TEMP%\gscpack\ at runtime.
+// 103 = pad_template.bin - the static zone stream-tail template (stock-derived);
+// without it a rebuilt FF would zero-fill the tail, which we never validated live.
 102 RCDATA "..\\tools\\gsc-tool\\gsc-tool.exe"
+103 RCDATA "..\\pad_template.bin"

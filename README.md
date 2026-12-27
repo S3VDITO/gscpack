@@ -40,6 +40,21 @@ file.
 Works for signed FFs (`IWff0100`, e.g. common_mp.ff) and unsigned
 (`IWffu100`, e.g. common.ff).
 
+### Deploying the modded FF (TeknoMW3)
+
+TeknoMW3 validates fastfiles at load time. A modded FF must be loaded with
+the integrity check disabled — pass `-no_integrity` to the launcher:
+
+```
+TeknoMW3_Client_Launcher.exe -no_integrity
+TeknoMW3_Server_Launcher.exe -no_integrity -enable_rcon +set dedicated 2 ...
+```
+
+Without the flag the engine aborts the load with a disk error — that is the
+stock anti-tamper, not a gscpack failure (verified A/B: same FF, flag off =
+load failure, flag on = loads and runs). Roll back by copying
+`<ff>.stock` over `<ff>`.
+
 ## Verified against stock
 
 - `verify` / `repack` are **byte-exact** on stock `common_mp.ff`, `mp_dome.ff`,

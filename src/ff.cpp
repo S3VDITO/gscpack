@@ -3,6 +3,12 @@
 #include "sha256.hpp"
 #include "vendor/miniz.h"
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
@@ -76,18 +82,50 @@ void write_file(const std::string& path, const bytes& data) {
 }
 
 bytes load_pad_template(const std::string& exe_dir, bool* found) {
-    std::string p = exe_dir + "/pad_template.bin";
-    try {
-        bytes t = read_file(p);
-        if (found) *found = true;
-        return t;
-    } catch (...) {
-        if (found) *found = false;
-        fprintf(stderr,
-                "WARN: pad_template.bin not found, stream tail will be "
-                "zero-filled\n");
-        return {};
+    // 1) next to the exe (dev layout), 2) %TEMP%\gscpack\ (extracted from
+    // the embedded resource on single-file installs)
+    const char* cands[] = {"pad_template.bin"};
+    std::string tmpdir;
+    {
+        char tmp[MAX_PATH];
+        GetTempPathA(MAX_PATH, tmp);
+        tmpdir = std::string(tmp) + "gscpack";
     }
+    for (const std::string dir : {exe_dir, tmpdir}) {
+        for (const char* name : cands) {
+            std::string p = dir + "/" + name;
+            try {
+                bytes t = read_file(p);
+                if (found) *found = true;
+                return t;
+            } catch (...) {
+            }
+        }
+    }
+    // 3) extract embedded resource 103 (release builds)
+    HRSRC h = FindResourceA(nullptr, MAKEINTRESOURCEA(103), RT_RCDATA);
+    if (h) {
+        HGLOBAL hg = LoadResource(nullptr, h);
+        DWORD size = SizeofResource(nullptr, h);
+        const void* data = hg ? LockResource(hg) : nullptr;
+        if (hg && size && data) {
+            CreateDirectoryA(tmpdir.c_str(), nullptr);
+            std::string p = tmpdir + "/pad_template.bin";
+            FILE* f = fopen(p.c_str(), "wb");
+            if (f) {
+                fwrite(data, 1, size, f);
+                fclose(f);
+                if (found) *found = true;
+                return bytes((const uint8_t*)data,
+                             (const uint8_t*)data + size);
+            }
+        }
+    }
+    if (found) *found = false;
+    fprintf(stderr,
+            "WARN: pad_template.bin not found, stream tail will be "
+            "zero-filled\n");
+    return {};
 }
 
 FF parse(const bytes& raw) {
