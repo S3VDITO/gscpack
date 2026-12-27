@@ -1,0 +1,3 @@
+// gsc_tool.rc - embed the vendored gsc-tool.exe (GPL-3.0, see tools/gsc-tool/)
+// into gscpack.exe as a RCDATA resource. Extracted to %TEMP%\gscpack\ at runtime.
+102 RCDATA "..\\tools\\gsc-tool\\gsc-tool.exe"

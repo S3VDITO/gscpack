@@ -32,6 +32,12 @@ struct FF {
     std::vector<Group> groups;
 };
 
+// unsigned container (e.g. common.ff): 21-byte header + one zlib stream
+bool is_u100(const bytes& raw);
+// rebuild an unsigned FF from a (possibly modified) zone: header verbatim +
+// fresh zlib stream (level as passed). No auth/s100 tables exist in u100.
+bytes rebuild_u100(const bytes& src_raw, const bytes& zone, int level);
+
 struct StreamSplit {
     bytes zone;
     bytes tail;                          // unused data after the zlib stream

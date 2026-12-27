@@ -11,10 +11,34 @@ Pure C++17 + vendored miniz. The GSC source <-> bytecode half is delegated to
 the vendored [gsc-tool](https://github.com/xensik/gsc-tool) (GPL-3.0) binary.
 
 ```
-ff  ->  unpack  ->  scan/extract  ->  (gsc-tool decomp)  ->  *.gsc  ->  edit
-                                                                                |
-ff  <-  rebuild  <-  zone patch  <-  (gsc-tool comp)  <-  modified .gsc  -------
+ff  ->  dump   (extract + decompile + name slots)  ->  tree\maps\**\*.gsc
+                                                                 |
+ff  <-  build  (compile changed only + inject + rebuild + install)  <-  edit
 ```
+
+### The one-command workflow
+
+```
+rem one-time: full source tree from a fastfile (extract + decompile + naming)
+gscpack dump "C:\Games\...\zone\english\common_mp.ff" -o tree_mp --ref C:\path\to\iw5-scripts
+
+rem ... edit anything under tree_mp\maps\mp\gametypes\war.gsc ...
+
+rem every time: compile ONLY the changed scripts, rebuild + install the FF
+gscpack build tree_mp
+```
+
+`dump` walks every script asset (canonical names and numeric SL slots),
+decompiles all of them with gsc-tool (threaded), renames slots to canonical
+paths (import-coverage + Jaccard against `--ref`), and writes a
+`gscpack.manifest`. `build` hashes each `.gsc`, compiles just the ones that
+changed, patches them into the zone, rebuilds the fastfile and installs it
+next to the game (the pristine FF is kept once as `common_mp.ff.stock`).
+A full no-change rebuild takes ~5 s; a one-file edit compiles exactly one
+file.
+
+Works for signed FFs (`IWff0100`, e.g. common_mp.ff) and unsigned
+(`IWffu100`, e.g. common.ff).
 
 ## Verified against stock
 
@@ -77,6 +101,12 @@ gscpack patch   <src.ff> --gscbin G [--name N | --slot N] [-o OUT]
 gscpack roundtrip <dumpdir> [--jobs 8] [--gsc-tool EXE]
                                               compile every dumped .gsc via
                                               gsc-tool, compare vs stock
+gscpack dump    <ff...> -o DIR [--jobs 8] [--ref TREE]
+                                              extract + decompile + name
+                                              slots -> source tree + manifest
+gscpack build   DIR [--ff PATH] [--jobs 8] [--level 6]
+                [--no-install]                compile changed .gsc only,
+                                              inject, rebuild, auto-install
 ```
 
 ### Modding workflow (worked example: AC130 gimme on spawn, war/TDM)
@@ -128,19 +158,25 @@ load fine).
 
 ```
 src/main.cpp    CLI dispatch + roundtrip test harness
-src/ff.*        fastfile container (parse / repack / rebuild, SHA-256)
+src/pipeline.*  dump/build pipeline: extract, decompile, slot naming,
+                change-detected compile, zone injection, install
+src/ff.*        fastfile container (parse / repack / rebuild, signed + u100)
 src/zone.*      zone script-asset scan, gscbin I/O, in-place patcher
 src/sha256.*    self-contained SHA-256
 src/vendor/     miniz 2.2.0 (deflate/inflate), MIT-style license
-tools/gsc-tool/ vendored gsc-tool.exe 1.6.2 (unmodified), GPL-3.0
+tools/gsc-tool/ gsc-tool fetch stub + GPL-3.0 license (the binary itself is
+                embedded into gscpack.exe as a resource at build time and
+                extracted to %TEMP%\gscpack\ on first use)
 examples/       mod snippets
-build.bat       MSVC build (no cmake)
+build.bat       MSVC build (no cmake); fetches gsc-tool.exe 1.6.2 if missing
 ```
 
 ## Credits & licenses
 
 - [gsc-tool](https://github.com/xensik/gsc-tool) by xensik — GPL-3.0
-  (vendored unmodified binary in `tools/gsc-tool/`, license text included).
+  (the binary is fetched at build time from the official 1.6.2 release,
+  embedded unmodified into `gscpack.exe`, and extracted at runtime;
+  license text ships in `tools/gsc-tool/LICENSE`).
 - [miniz](https://github.com/richgel999/miniz) — MIT-style license
   (`src/vendor/LICENSE`).
 - gscpack container/zone code — MIT.

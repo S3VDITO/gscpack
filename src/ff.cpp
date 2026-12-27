@@ -165,6 +165,26 @@ StreamSplit stream_split(const FF& f) {
     return out;
 }
 
+bool is_u100(const bytes& raw) {
+    return raw.size() >= 8 && memcmp(raw.data(), "IWffu100", 8) == 0;
+}
+
+bytes rebuild_u100(const bytes& src_raw, const bytes& zone, int level) {
+    if (!is_u100(src_raw))
+        throw std::runtime_error("rebuild_u100: source is not IWffu100");
+    mz_ulong bound = mz_compressBound(mz_ulong(zone.size())) + 64;
+    bytes comp;
+    comp.resize(size_t(bound));
+    mz_ulong clen = bound;
+    if (mz_compress2(comp.data(), &clen, zone.data(), mz_ulong(zone.size()),
+                     level) != MZ_OK)
+        throw std::runtime_error("u100 deflate failed");
+    comp.resize(size_t(clen));
+    bytes out(src_raw.begin(), src_raw.begin() + S100_OFF);  // 21-byte header
+    out.insert(out.end(), comp.begin(), comp.end());
+    return out;
+}
+
 bytes repack_exact(const FF& f) {
     size_t ngroups = f.groups.size();
     if (ngroups > MAX_TABLE_ENTRIES)

@@ -15,6 +15,7 @@
 //                                                 gsc-tool, compare vs stock .gscbin
 #include "ff.hpp"
 #include "zone.hpp"
+#include "pipeline.hpp"
 #include "vendor/miniz.h"
 
 #include <atomic>
@@ -276,7 +277,31 @@ static int cmd_patch(const std::string& src, const std::string& gscbinp,
     return 0;
 }
 
-// locate the vendored gsc-tool: next to gscpack.exe, then tools/gsc-tool/
+// locate the vendored/embedded gsc-tool:
+//   1) tools/gsc-tool/gsc-tool.exe next to gscpack.exe (dev layout)
+//   2) %TEMP%\gscpack\gsc-tool.exe (extracted from the embedded resource)
+//   3) extract resource 102 (RCDATA) to %TEMP%\gscpack\ and return that path
+static std::string ensure_extracted_gsc_tool() {
+    char tmp[MAX_PATH];
+    GetTempPathA(MAX_PATH, tmp);
+    std::string dir = std::string(tmp) + "gscpack";
+    std::string target = dir + "\\gsc-tool.exe";
+    DWORD a = GetFileAttributesA(target.c_str());
+    if (a != INVALID_FILE_ATTRIBUTES) return target;
+    HRSRC h = FindResourceA(nullptr, MAKEINTRESOURCEA(102), RT_RCDATA);
+    if (!h) return "";
+    HGLOBAL hg = LoadResource(nullptr, h);
+    DWORD size = SizeofResource(nullptr, h);
+    const void* data = hg ? LockResource(hg) : nullptr;
+    if (!hg || !size || !data) return "";
+    CreateDirectoryA(dir.c_str(), nullptr);
+    FILE* f = fopen(target.c_str(), "wb");
+    if (!f) return "";
+    fwrite(data, 1, size, f);
+    fclose(f);
+    return target;
+}
+
 static std::string find_gsc_tool() {
     std::string base = exe_dir();
     for (const char* p : {"gsc-tool.exe", "tools/gsc-tool/gsc-tool.exe"}) {
@@ -285,6 +310,8 @@ static std::string find_gsc_tool() {
         if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY))
             return cand;
     }
+    std::string ext = ensure_extracted_gsc_tool();
+    if (!ext.empty()) return ext;
     return base + "/tools/gsc-tool/gsc-tool.exe";  // expected layout
 }
 
@@ -498,6 +525,12 @@ commands:
   extract <ff> -o DIR
   patch   <src.ff> --gscbin G [--name N | --slot N] [-o OUT] [--level 9] [--no-shift]
   roundtrip <dumpdir> [--jobs 8] [--gsc-tool EXE]
+  dump    <ff...> -o DIR [--jobs 8] [--ref TREE] [--gsc-tool EXE]
+                                                extract+decompile+name all
+                                                script assets -> source tree
+  build   DIR [--ff PATH] [--jobs 8] [--level 6]
+          [--no-install] [--gsc-tool EXE]       compile changed .gsc, inject,
+                                                rebuild FFs, auto-install
 )");
 }
 
@@ -510,7 +543,10 @@ int main(int argc, char** argv) {
         std::string a = argv[i];
         if (a.size() > 1 && a[0] == '-') {
             std::string key = (a.rfind("--", 0) == 0) ? a.substr(2) : a.substr(1);
-            if (key == "no-shift") { opt["no-shift"] = "1"; continue; }
+            if (key == "no-shift" || key == "no-install") {
+                opt[key] = "1";
+                continue;
+            }
             if (i + 1 >= argc) { fprintf(stderr, "missing value for --%s\n", key.c_str()); return 2; }
             opt[key] = argv[++i];
         } else {
@@ -551,6 +587,19 @@ int main(int argc, char** argv) {
             return cmd_roundtrip(
                 pos[0], opt.count("jobs") ? atoi(opt["jobs"].c_str()) : 8,
                 opt.count("gsc-tool") ? opt["gsc-tool"] : find_gsc_tool());
+        if (cmd == "dump" && !pos.empty() && opt.count("o"))
+            return ff::cmd_dump(
+                pos, opt["o"],
+                opt.count("jobs") ? atoi(opt["jobs"].c_str()) : 8,
+                opt.count("ref") ? opt["ref"] : "",
+                opt.count("gsc-tool") ? opt["gsc-tool"] : "");
+        if (cmd == "build" && pos.size() == 1)
+            return ff::cmd_build(
+                pos[0], opt.count("ff") ? opt["ff"] : "",
+                opt.count("jobs") ? atoi(opt["jobs"].c_str()) : 8,
+                opt.count("level") ? atoi(opt["level"].c_str()) : 6,
+                opt.count("no-install") > 0,
+                opt.count("gsc-tool") ? opt["gsc-tool"] : "");
     } catch (const std::exception& e) {
         fprintf(stderr, "ERROR: %s\n", e.what());
         return 1;

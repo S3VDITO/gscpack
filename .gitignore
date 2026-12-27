@@ -2,6 +2,9 @@
 out/
 *.obj
 
+# gsc-tool binary: fetched at build time (GPL-3.0) - see tools/gsc-tool/README.md
+tools/gsc-tool/*.exe
+
 # game-derived data (decompiled stock scripts, rebuilt fastfiles) - never ship
 dumps/
 mods/
@@ -15,3 +18,4 @@ compiled/
 # local scratch
 *_named/
 tmp/
+tree_*/
