@@ -45,6 +45,19 @@ long patch_asset(bytes& zone, const ScriptAsset& at, uint32_t cs, uint32_t us,
                  uint32_t cl, const uint8_t* comp_stack, const uint8_t* code,
                  bool allow_shift);
 
+// Keep the XFileHeader consistent with a zone whose script block grew by
+// delta bytes: [+0x00] total zone size and [+0x28] script block size. The
+// engine commits [+0x28] bytes for the script area and writes past the
+// committed pages otherwise (AV in memcpy during fastfile load, verified
+// live: +2 KB growth crashes on stock header, any growth loads with it fixed).
+void fix_zone_header(bytes& zone, long delta);
+
+// Append a brand-new script asset at the end of the script area of the
+// zone: [csize][usize][codelen][FF*8][name\0][zlib stack][code]. The engine
+// registers script assets by walking the zone stream, so a fresh named
+// record loads like any stock one.
+void append_asset(bytes& zone, const std::string& name, const GscBin& g);
+
 // File name -> sanitized relative path (parity with ff_dump.py).
 std::string relpath_for_name(const std::string& name);
 

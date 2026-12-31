@@ -601,7 +601,9 @@ int cmd_build(const std::string& tree, const std::string& ff_filter, int jobs,
                 bool ok = run_gsc_tool(
                     gt, wdir,
                     "-m comp -g iw5 -s pc -i server " + srcname, msg, 120000);
-                fs::path outp = fs::path(wdir) / "compiled" / "iw5" / "mod.gscbin";
+                // gsc-tool names the output after the input file stem
+                fs::path outp = fs::path(wdir) / "compiled" / "iw5" /
+                    (fs::path(srcname).stem().string() + ".gscbin");
                 Compiled c{j.e, GscBin{}};
                 if (ok && fs::exists(outp)) {
                     c.g = parse_gscbin(read_file(outp.string()));
@@ -662,6 +664,73 @@ int cmd_build(const std::string& tree, const std::string& ff_filter, int jobs,
             (void)delta;
             man.src_crc[c.e->rel] = crc32_of_file(
                 (fs::path(tree) / (c.e->rel + ".gsc")).string());
+        }
+
+        // phase 2b: brand-new tree files (.gsc not in the manifest) become
+        // fresh zone assets (maps/mp/mods/... mini-mods). Idempotent: if the
+        // asset name is already in the zone it is patched instead.
+        {
+            std::set<std::string> known;
+            for (auto& e : man.entries) known.insert(e.rel);
+            std::vector<fs::path> news;
+            for (auto& ent : fs::recursive_directory_iterator(tree)) {
+                if (!ent.is_regular_file()) continue;
+                if (ent.path().extension() != ".gsc") continue;
+                fs::path relp = fs::relative(ent.path(), tree);
+                relp.replace_extension();
+                std::string rel = relp.generic_string();
+                if (rel.rfind("_slots/", 0) == 0) continue;
+                if (known.count(rel)) continue;
+                news.push_back(ent.path());
+            }
+            if (!news.empty()) {
+                int nadd = 0;
+                char tmproot[MAX_PATH];
+                GetTempPathA(MAX_PATH, tmproot);
+                for (auto& p : news) {
+                    fs::path relp = fs::relative(p, tree);
+                    relp.replace_extension();
+                    std::string rel = relp.generic_string();
+                    std::string wdir = std::string(tmproot) + "gscpack_n_" +
+                                       std::to_string(GetCurrentProcessId()) +
+                                       "_" + std::to_string(nadd);
+                    std::error_code ec;
+                    fs::create_directories(wdir, ec);
+                    std::string srcname = fs::path(p).filename().string();
+                    fs::copy_file(p, fs::path(wdir) / srcname,
+                                  fs::copy_options::overwrite_existing);
+                    std::string msg;
+                    bool ok = run_gsc_tool(gt, wdir,
+                                           "-m comp -g iw5 -s pc -i server " +
+                                               srcname,
+                                           msg, 120000);
+                    fs::path outp = fs::path(wdir) / "compiled" / "iw5" /
+                                    (fs::path(srcname).stem().string() +
+                                     ".gscbin");
+                    if (!ok || !fs::exists(outp)) {
+                        fprintf(stderr, "  FAIL(new) %s : %s\n", rel.c_str(),
+                                msg.c_str());
+                        fs::remove_all(wdir, ec);
+                        continue;
+                    }
+                    GscBin g = parse_gscbin(read_file(outp.string()));
+                    g.name = rel;
+                    auto it = byname.find(rel);
+                    if (it != byname.end()) {
+                        patch_asset(zone, *it->second, g.csize, g.usize,
+                                    g.codelen, g.comp_stack.data(),
+                                    g.code.data(), true);
+                        printf("  mod %s (patched existing)\n", rel.c_str());
+                    } else {
+                        append_asset(zone, rel, g);
+                        printf("  mod %s (new asset added)\n", rel.c_str());
+                    }
+                    man.src_crc[rel] = crc32_of_file(p.string());
+                    nadd++;
+                    fs::remove_all(wdir, ec);
+                }
+                if (nadd) printf("  new-mod assets: %d\n", nadd);
+            }
         }
 
         // rebuild + install

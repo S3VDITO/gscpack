@@ -86,8 +86,12 @@ Empirical facts this tool relies on:
 - the data stream is plain zlib level 9; data chunks of an unmodified zone are
   copied verbatim -> byte-exact repack;
 - AUTH entries are `SHA-256(data chunk)`, the s100 table is `SHA-256(auth chunk)`;
-- growing a script asset in the zone (tail shift) is tolerated by the engine —
-  mods are not size-bound to the stock asset (proven live).
+- growing a script asset in the zone (tail shift) is fine for the engine itself,
+  but the zone's XFile header must be kept consistent: `patch`/`rebuild`
+  recount `+0x00` (zone size) and `+0x28` (SCRIPT block size, index 8 of the
+  9-block table). Without the recount the engine commits the stock sizes and
+  copies the zone past the buffer end (AV in memcpy during fastfile load,
+  reproducible with ~+2 KB growth; fixes shipped 2027-01-01).
 
 ## Build
 

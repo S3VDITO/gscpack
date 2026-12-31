@@ -260,7 +260,50 @@ long patch_asset(bytes& zone, const ScriptAsset& at, uint32_t cs, uint32_t us,
     size_t tail_at = at.pos + old_total;
     zone.insert(zone.begin() + long(tail_at), size_t(delta), 0);
     memcpy(zone.data() + at.pos, blob.data(), new_total);
+    fix_zone_header(zone, delta);
     return delta;
+}
+
+void fix_zone_header(bytes& zone, long delta) {
+    if (delta <= 0 || zone.size() < 0x2c) return;
+    auto add = [&](size_t off, long d) {
+        uint32_t v = uint32_t(zone[off]) | (uint32_t(zone[off + 1]) << 8) |
+                     (uint32_t(zone[off + 2]) << 16) | (uint32_t(zone[off + 3]) << 24);
+        v = uint32_t(long(v) + d);
+        zone[off] = uint8_t(v); zone[off + 1] = uint8_t(v >> 8);
+        zone[off + 2] = uint8_t(v >> 16); zone[off + 3] = uint8_t(v >> 24);
+    };
+    add(0x00, delta);
+    add(0x28, delta);
+}
+
+void append_asset(bytes& zone, const std::string& name, const GscBin& g) {
+    auto assets = scan_scripts(zone);
+    size_t end = 0;
+    for (auto& a : assets) {
+        size_t e2 = a.pos + a.total;
+        if (e2 > end) end = e2;
+    }
+    if (end == 0 || end > zone.size())
+        throw std::runtime_error("append_asset: no script assets found");
+
+    bytes blob;
+    auto u32 = [&](uint32_t v) {
+        blob.push_back(uint8_t(v & 0xFF));
+        blob.push_back(uint8_t((v >> 8) & 0xFF));
+        blob.push_back(uint8_t((v >> 16) & 0xFF));
+        blob.push_back(uint8_t((v >> 24) & 0xFF));
+    };
+    u32(g.csize);
+    u32(g.usize);
+    u32(g.codelen);
+    for (int k = 0; k < 8; k++) blob.push_back(0xFF);
+    for (char c : name) blob.push_back(uint8_t(c));
+    blob.push_back(0);
+    blob.insert(blob.end(), g.comp_stack.begin(), g.comp_stack.end());
+    blob.insert(blob.end(), g.code.begin(), g.code.end());
+    zone.insert(zone.begin() + long(end), blob.begin(), blob.end());
+    fix_zone_header(zone, long(blob.size()));
 }
 
 std::string relpath_for_name(const std::string& name) {

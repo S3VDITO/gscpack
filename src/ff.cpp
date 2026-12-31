@@ -276,13 +276,24 @@ bytes rebuild(const FF& src, const bytes& zone, int level,
             padded.insert(padded.end(), pad_template.begin(),
                           pad_template.begin() + long(padlen));
         } else {
+            // pad longer than the template: keep filling cyclically from the
+            // template instead of zero-filling. The engine does not like a
+            // zeroed stream tail (verified: zero tail = crash at load,
+            // template tail = loads fine).
             padded.insert(padded.end(), pad_template.begin(),
                           pad_template.end());
-            padded.resize(comp.size() + padlen, 0);
-            if (pad_warn) *pad_warn = true;
+            size_t done = pad_template.size();
+            while (done < padlen) {
+                size_t take = std::min(pad_template.size(), padlen - done);
+                padded.insert(padded.end(), pad_template.begin(),
+                              pad_template.begin() + long(take));
+                done += take;
+            }
+            padded.resize(comp.size() + padlen);
             fprintf(stderr,
-                    "WARN: pad %zu > template %zu, tail zero-filled\n", padlen,
-                    pad_template.size());
+                    "NOTE: pad %zu > template %zu, tail filled from template "
+                    "(cyclic)\n",
+                    padlen, pad_template.size());
         }
     }
     comp = std::move(padded);
